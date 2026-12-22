@@ -22,23 +22,39 @@ write_release_config "$config_dir" stable-acm-1.1 krkn-operator-acm.v1.1.0-rc.2
 grep -Fxq '    replaces: krkn-operator-acm.v1.1.0-rc.2' "$config_dir/release-config.yaml"
 
 # A release that opens a new minor channel chains to the head of the highest
-# published earlier minor.
+# published earlier minor. Assertions must fail loudly and behave the same on
+# every bash version: bare `[[ ... ]]` failures are silent, and bash 3.2 does
+# not apply errexit after a command substitution whose function used `||`.
+assert_previous_minor_head() {
+  local description=$1 expected=$2 actual=$3
+  if [[ "$expected" != "$actual" ]]; then
+    echo "$description: expected '$expected', got '$actual'" >&2
+    exit 1
+  fi
+}
+
 minors_fixture="$script_dir/testdata/catalog-template-minors.yaml"
-[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.2.0)" == krkn-operator-acm.v1.1.0 ]]
-
-# The bare base channel is the 1.0 line and backs the 1.1.0 fallback.
-[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.1.0)" == krkn-operator-acm.v1.0.6 ]]
-
-# Channels without entries are skipped, so 1.3.0 falls back to the highest
-# channel that has entries below it.
-[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.3.0)" == krkn-operator-acm.v1.1.0 ]]
-
-# Major releases fall back to the highest published earlier minor.
-[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 2.0.0)" == krkn-operator-acm.v1.1.0 ]]
-
-# Nothing exists below the first release line, and other packages are ignored.
-[[ -z "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.0.1)" ]]
-[[ -z "$(previous_minor_channel_head "$minors_fixture" other-operator stable-acm 1.2.0)" ]]
+assert_previous_minor_head "new minor channel chains to the previous minor head" \
+  "krkn-operator-acm.v1.1.0" \
+  "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.2.0)"
+assert_previous_minor_head "bare base channel backs the 1.1.0 fallback" \
+  "krkn-operator-acm.v1.0.6" \
+  "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.1.0)"
+assert_previous_minor_head "empty channels are skipped in the fallback" \
+  "krkn-operator-acm.v1.1.0" \
+  "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.3.0)"
+assert_previous_minor_head "major releases fall back to the highest earlier minor" \
+  "krkn-operator-acm.v1.1.0" \
+  "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 2.0.0)"
+assert_previous_minor_head "nothing exists below the first release line" \
+  "" \
+  "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.0.1)"
+assert_previous_minor_head "package filter scopes the lookup" \
+  "other-operator.v9.9.9" \
+  "$(previous_minor_channel_head "$minors_fixture" other-operator stable-acm 1.2.0)"
+assert_previous_minor_head "package without channels resolves to nothing" \
+  "" \
+  "$(previous_minor_channel_head "$minors_fixture" absent-operator stable-acm 1.2.0)"
 
 # Invalid versions are rejected.
 if previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm not-a-version >/dev/null 2>&1; then
