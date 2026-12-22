@@ -1,0 +1,26 @@
+---
+schema: olm.template.basic
+entries:
+  - defaultChannel: stable-acm-1.2
+    name: krkn-operator-acm
+    schema: olm.package
+  - entries:
+      - name: krkn-operator-acm.v1.0.6
+    name: stable-acm
+    package: krkn-operator-acm
+    schema: olm.channel
+  - entries:
+      - name: krkn-operator-acm.v1.1.0
+        replaces: krkn-operator-acm.v1.0.6
+    name: stable-acm-1.1
+    package: krkn-operator-acm
+    schema: olm.channel
+  - entries: []
+    name: stable-acm-1.2
+    package: krkn-operator-acm
+    schema: olm.channel
+  - entries:
+      - name: other-operator.v9.9.9
+    name: stable-acm-1.1
+    package: other-operator
+    schema: olm.channel

@@ -48,6 +48,51 @@ EOF
   fi
 }
 
+# previous_minor_channel_head prints the channel head of the highest published
+# minor channel below the given release version, or nothing when no earlier
+# channel exists. The bare base channel counts as the 1.0 line because
+# release_channel_for_version keeps 1.0.x there; suffixed channels compare by
+# their major.minor. It supplies the replaces target when a release opens a
+# new minor channel so the catalog upgrade graph stays connected across the
+# channel switch.
+previous_minor_channel_head() {
+  local catalog_template=$1
+  local package_name=$2
+  local base_channel=$3
+  local version=$4
+  local major minor target_key
+  local channel suffix key best_key=-1 best_channel=""
+
+  [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || return 2
+  major=${BASH_REMATCH[1]}
+  minor=${BASH_REMATCH[2]}
+  target_key=$(( major * 1000 + minor ))
+
+  export OLM_PACKAGE_NAME="$package_name"
+  while IFS= read -r channel; do
+    [[ -n "$channel" ]] || continue
+    if [[ "$channel" == "$base_channel" ]]; then
+      key=1000
+    elif [[ "$channel" == "$base_channel-"* ]]; then
+      suffix=${channel#"$base_channel"-}
+      [[ "$suffix" =~ ^([0-9]+)\.([0-9]+)$ ]] || continue
+      key=$(( ${BASH_REMATCH[1]} * 1000 + ${BASH_REMATCH[2]} ))
+    else
+      continue
+    fi
+    (( key < target_key && key > best_key )) || continue
+    best_key=$key
+    best_channel=$channel
+  done < <(yq -r \
+    '.entries[]
+     | select(.schema == "olm.channel" and .package == strenv(OLM_PACKAGE_NAME) and (.entries | length > 0))
+     | .name' \
+    "$catalog_template")
+
+  [[ -n "$best_channel" ]] || return 0
+  bash "$script_dir/channel-head.sh" "$catalog_template" "$package_name" "$best_channel"
+}
+
 validate_fork() {
   local fork=$1
   [[ "$fork" =~ ^[^/]+/[^/]+$ ]] || {
@@ -130,10 +175,16 @@ ensure_catalog_channel "$catalog_template" "$package_name" "$channel_name"
 previous_bundle=""
 if channel_has_entries "$catalog_template" "$package_name" "$channel_name"; then
   previous_bundle=$(bash "$script_dir/channel-head.sh" "$catalog_template" "$package_name" "$channel_name")
-  [[ "$previous_bundle" =~ ^$package_name\.v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
-    echo "unable to determine the previous $channel_name bundle: $previous_bundle" >&2
-    exit 1
-  }
+else
+  # First release of a new minor channel: chain it to the head of the highest
+  # published earlier channel (for example 1.2.0 -> head of stable-acm-1.1) so
+  # switching the subscription channel upgrades in place instead of prompting
+  # an uninstall.
+  previous_bundle=$(previous_minor_channel_head "$catalog_template" "$package_name" stable-acm "$version")
+fi
+if [[ -n "$previous_bundle" ]] && [[ ! "$previous_bundle" =~ ^$package_name\.v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+  echo "unable to determine the previous $channel_name bundle: $previous_bundle" >&2
+  exit 1
 fi
 
 mkdir -p "$version_dir"

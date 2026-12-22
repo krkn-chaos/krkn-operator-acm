@@ -21,6 +21,31 @@ write_release_config "$config_dir" stable-acm-1.1 ""
 write_release_config "$config_dir" stable-acm-1.1 krkn-operator-acm.v1.1.0-rc.2
 grep -Fxq '    replaces: krkn-operator-acm.v1.1.0-rc.2' "$config_dir/release-config.yaml"
 
+# A release that opens a new minor channel chains to the head of the highest
+# published earlier minor.
+minors_fixture="$script_dir/testdata/catalog-template-minors.yaml"
+[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.2.0)" == krkn-operator-acm.v1.1.0 ]]
+
+# The bare base channel is the 1.0 line and backs the 1.1.0 fallback.
+[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.1.0)" == krkn-operator-acm.v1.0.6 ]]
+
+# Channels without entries are skipped, so 1.3.0 falls back to the highest
+# channel that has entries below it.
+[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.3.0)" == krkn-operator-acm.v1.1.0 ]]
+
+# Major releases fall back to the highest published earlier minor.
+[[ "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 2.0.0)" == krkn-operator-acm.v1.1.0 ]]
+
+# Nothing exists below the first release line, and other packages are ignored.
+[[ -z "$(previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm 1.0.1)" ]]
+[[ -z "$(previous_minor_channel_head "$minors_fixture" other-operator stable-acm 1.2.0)" ]]
+
+# Invalid versions are rejected.
+if previous_minor_channel_head "$minors_fixture" krkn-operator-acm stable-acm not-a-version >/dev/null 2>&1; then
+  echo "invalid release version was accepted" >&2
+  exit 1
+fi
+
 validate_fork "owner/community-operators-prod"
 if validate_fork "owner/" >/dev/null 2>&1 || validate_fork "/community-operators-prod" >/dev/null 2>&1; then
   echo "malformed fork coordinates were accepted" >&2
